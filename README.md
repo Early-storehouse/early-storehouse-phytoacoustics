@@ -1,34 +1,57 @@
-# Early Storehouse — Phytoacoustics
+# Early Storehouse — Trial Datasets
 
-On-chain provenance for phytoacoustic trial data.
+On-chain provenance for edge-AI robotics agri-food trial data.
 
 This repository holds the Phase 0 "build proof" infrastructure for Early
-Storehouse: an ERC-1155 smart contract that timestamps each published
-phytoacoustic trial dataset on-chain. Every dataset is minted as a unique
-token (`id >= 1`, `supply == 1`) together with an immutable record of its
-content hash and experimental parameters — giving a tamper-evident trail
-for null results as well as positive ones.
+Storehouse: an ERC-1155 smart contract that timestamps each published trial
+dataset on-chain. Each dataset is minted as a unique token (`id >= 1`,
+`supply == 1`) together with an immutable record of its content hash and
+experimental parameters — a tamper-evident trail for null results as well as
+positive ones.
+
+The trial design compares a **control** greenhouse against an **edge-AI
+robotics** greenhouse. Every record captures the physical bay, the treatment
+(`robotic` vs `control`), the intervention under test (`pest-control`,
+`irrigation`, `fertigation`, `monitoring`, `data-collection`) and, for robotic
+work, the unit identifier that performed it.
 
 Target chain: **Optimism** (L2) · Owner: a **Gnosis Safe** multisig.
 
-> **Status:** contract complete and verified locally — `forge build` clean
-> (solc 0.8.24, `cancun`, no lint warnings), `forge fmt --check` clean, and
-> **21/21 tests passing**. Runtime bytecode is **8,570 B** against the
+> **Status:** contract rewritten for the edge-AI robotics programme. `forge
+> build --sizes`, `forge fmt --check` and `forge test` are green locally —
+> solc 0.8.24, `cancun`, IR pipeline (`via_ir = true`), no lint warnings,
+> **23/23 tests passing**. Runtime bytecode is **8,684 B** against the
 > 24,576 B EIP-170 limit. Not yet deployed.
 
 ## Contract
 
-`src/PhytoacousticDataset.sol` — an ERC-1155 registry built on OpenZeppelin
-v5 (`ERC1155URIStorage`, `ERC1155Burnable`, `Ownable`).
+`src/TrialDataset.sol` — an ERC-1155 registry built on OpenZeppelin v5
+(`ERC1155URIStorage`, `ERC1155Burnable`, `Ownable`). Collection name
+**"Early Storehouse Trial Datasets"**, symbol **ESTD**.
+
+`publish` takes a single `TrialInput` struct (six dynamic `string` fields would
+otherwise overflow the compiler stack):
 
 | Function | Access | Purpose |
 | --- | --- | --- |
-| `publish(researcher, uri, contentHash, crop, frequencyHz, treatment)` | owner | Mint one token for a new dataset and write its provenance record; returns the `tokenId`. |
-| `record(tokenId)` | anyone | Read the stored `DatasetRecord` (`contentHash`, `crop`, `treatment`, `frequencyHz`, `timestamp`). |
+| `publish(TrialInput input)` | owner | Mint one token for a new dataset, write its provenance record and pin its URI; returns the `tokenId`. |
+| `record(tokenId)` | anyone | Read the stored `TrialRecord` (see schema below). |
 | `setDatasetURI(tokenId, uri)` | owner | Re-pin the metadata URI (e.g. after re-uploading to Arweave). Content hash is immutable. |
 | `setSoulbound(tokenId, locked)` | owner | Freeze an individual dataset so it can no longer be transferred. |
 | `datasetCount()` | anyone | Number of datasets published so far (also the latest token id). |
 | `uri(tokenId)` | anyone | ERC-1155 metadata URI (typically an `ar://` Arweave pointer). |
+
+### Record schema (`TrialRecord`)
+
+| Field | Meaning |
+| --- | --- |
+| `contentHash` | sha256 / CID of the dataset payload |
+| `crop` | crop under trial, e.g. `radish` |
+| `greenhouse` | physical bay id, e.g. `A` (robotic) / `B` (control) |
+| `treatment` | `robotic` or `control` |
+| `intervention` | `pest-control` · `irrigation` · `fertigation` · `monitoring` · `data-collection` |
+| `unitId` | edge-AI robot / unit identifier (empty for control) |
+| `timestamp` | block timestamp at publication |
 
 ### Token model — transferable, with a soulbound toggle
 
@@ -47,14 +70,14 @@ contract while keeping the option to enshrine individual records.
 
 ```
 .
-├── foundry.toml                 # solc 0.8.24, Optimism RPC + etherscan config
+├── foundry.toml                 # solc 0.8.24, Optimism RPC + etherscan, via_ir
 ├── remappings.txt               # OpenZeppelin + forge-std import paths
 ├── src/
-│   └── PhytoacousticDataset.sol # the registry contract
+│   └── TrialDataset.sol         # the registry contract
 ├── script/
 │   └── Deploy.s.sol             # deployment script (sets owner = Gnosis Safe)
 ├── test/
-│   └── PhytoacousticDataset.t.sol
+│   └── TrialDataset.t.sol
 ├── .github/workflows/test.yml   # CI: forge fmt --check, build, test
 ├── .gitattributes               # LF normalisation across platforms
 ├── .env.example                 # copy to .env and fill in
@@ -69,6 +92,11 @@ Install [Foundry](https://book.getfoundry.sh/getting-started/installation):
 curl -L https://foundry.paradigm.xyz | bash
 foundryup
 ```
+
+> On older distros whose glibc predates Foundry's Linux builds (e.g. Ubuntu
+> 20.04), use the statically-linked **Alpine** release from the
+> [Foundry releases page](https://github.com/foundry-rs/foundry/releases)
+> (`foundry_v*_alpine_amd64.tar.gz`).
 
 ## Setup
 
@@ -94,14 +122,16 @@ Pinned dependencies:
 Foundry reference: [Building and testing](https://book.getfoundry.sh/forge/building-and-testing).
 
 ```bash
-forge build
+forge build --sizes
 forge test -vvv
 ```
 
-Expected result: `21 tests passed, 0 failed`. The compiled runtime bytecode is
-**8,570 B**, leaving a comfortable margin under the 24,576 B EIP-170 limit.
-CI (`.github/workflows/test.yml`) runs `forge fmt --check`, `forge build --sizes`
-and `forge test` on every push and pull request.
+`foundry.toml` enables the IR pipeline (`via_ir = true`) because `publish`
+carries six dynamic `string` fields; the legacy codegen stack overflows on
+them. Expect `23 tests passed, 0 failed` and a runtime size of **8,684 B**
+(24,576 B EIP-170 limit). CI (`.github/workflows/test.yml`) runs
+`forge fmt --check`, `forge build --sizes` and `forge test` on every push to
+`main`/`dev0`/`edge-ai-robotics` and on every pull request.
 
 ## Deploy to Optimism
 
@@ -109,10 +139,10 @@ and `forge test` on every push and pull request.
 cp .env.example .env        # then fill in PRIVATE_KEY and OWNER (Gnosis Safe)
 
 # Dry run (no broadcast):
-forge script script/Deploy.s.sol:DeployPhytoacousticDataset --rpc-url optimism
+forge script script/Deploy.s.sol:DeployTrialDataset --rpc-url optimism
 
 # Broadcast + verify:
-forge script script/Deploy.s.sol:DeployPhytoacousticDataset \
+forge script script/Deploy.s.sol:DeployTrialDataset \
   --rpc-url optimism --broadcast --verify
 ```
 
@@ -127,10 +157,12 @@ optimism_sepolia` first.
 # 1. Upload the dataset + metadata JSON to Arweave and note the URI
 #    (e.g. ar://<tx-id>) and the content hash.
 
-# 2. Publish via cast, as the owner / Gnosis Safe:
+# 2. Publish via cast, as the owner / Gnosis Safe. `publish` takes one
+#    TrialInput tuple: (researcher, uri, contentHash, crop, greenhouse,
+#    treatment, intervention, unitId).
 cast send $DATASET_ADDRESS \
-  "publish(address,string,string,string,uint32,string)" \
-  $RESEARCHER "ar://<tx-id>" "<content-hash>" "radish" 250 "acoustic" \
+  "publish((address,string,string,string,string,string,string,string))" \
+  "($RESEARCHER,\"ar://<tx-id>\",\"<content-hash>\",\"radish\",\"A\",\"robotic\",\"irrigation\",\"es-amr-01\")" \
   --rpc-url optimism --private-key $PRIVATE_KEY
 ```
 
@@ -144,6 +176,8 @@ cast send $DATASET_ADDRESS \
   single hot wallet.
 - **Arweave for payload, Optimism for proof** — the chain only stores the
   content hash and parameters, keeping gas costs trivial.
+- **`TrialInput` struct + via-IR** keep the six-string ABI both ergonomic and
+  compilable without stack-too-deep workarounds in the call sites.
 
 ## License
 

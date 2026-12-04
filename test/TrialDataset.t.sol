@@ -2,10 +2,10 @@
 pragma solidity 0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-import {PhytoacousticDataset} from "../src/PhytoacousticDataset.sol";
+import {TrialDataset} from "../src/TrialDataset.sol";
 
-contract PhytoacousticDatasetTest is Test {
-    PhytoacousticDataset internal dataset;
+contract TrialDatasetTest is Test {
+    TrialDataset internal dataset;
 
     address internal owner;
     address internal researcher;
@@ -14,16 +14,20 @@ contract PhytoacousticDatasetTest is Test {
     string internal constant ARWEAVE_URI = "ar://bundle-txid/metadata.json";
     string internal constant CONTENT_HASH = "sha256:0abc123def456";
     string internal constant CROP = "radish";
-    string internal constant TREATMENT = "acoustic";
-    uint32 internal constant FREQ = 250;
+    string internal constant GREENHOUSE = "A";
+    string internal constant TREATMENT = "robotic";
+    string internal constant INTERVENTION = "irrigation";
+    string internal constant UNIT_ID = "es-amr-01";
 
     event DatasetPublished(
         uint256 indexed tokenId,
         address indexed researcher,
         string contentHash,
         string crop,
+        string greenhouse,
         string treatment,
-        uint32 frequencyHz,
+        string intervention,
+        string unitId,
         uint64 timestamp
     );
     event DatasetSoulboundSet(uint256 indexed tokenId, bool locked);
@@ -36,13 +40,26 @@ contract PhytoacousticDatasetTest is Test {
 
         vm.warp(1_700_000_000);
         vm.prank(owner);
-        dataset = new PhytoacousticDataset(owner);
+        dataset = new TrialDataset(owner);
     }
 
-    /// @dev Publish one default dataset as the owner and return its id.
+    /// @dev Default robotic-arm dataset parameters.
+    function _defaultInput() internal view returns (TrialDataset.TrialInput memory in_) {
+        in_.researcher = researcher;
+        in_.uri = ARWEAVE_URI;
+        in_.contentHash = CONTENT_HASH;
+        in_.crop = CROP;
+        in_.greenhouse = GREENHOUSE;
+        in_.treatment = TREATMENT;
+        in_.intervention = INTERVENTION;
+        in_.unitId = UNIT_ID;
+    }
+
+    /// @dev Publish one default (robotic-arm) dataset as the owner and return its id.
     function _publish() internal returns (uint256) {
+        TrialDataset.TrialInput memory in_ = _defaultInput();
         vm.prank(owner);
-        return dataset.publish(researcher, ARWEAVE_URI, CONTENT_HASH, CROP, FREQ, TREATMENT);
+        return dataset.publish(in_);
     }
 
     // -------------------------------------------------------------------
@@ -59,12 +76,14 @@ contract PhytoacousticDatasetTest is Test {
 
     function test_publish_storesProvenanceRecord() public {
         uint256 tokenId = _publish();
-        PhytoacousticDataset.DatasetRecord memory rec = dataset.record(tokenId);
+        TrialDataset.TrialRecord memory rec = dataset.record(tokenId);
 
         assertEq(rec.contentHash, CONTENT_HASH);
         assertEq(rec.crop, CROP);
+        assertEq(rec.greenhouse, GREENHOUSE);
         assertEq(rec.treatment, TREATMENT);
-        assertEq(rec.frequencyHz, FREQ);
+        assertEq(rec.intervention, INTERVENTION);
+        assertEq(rec.unitId, UNIT_ID);
         assertEq(rec.timestamp, uint64(block.timestamp));
     }
 
@@ -75,15 +94,40 @@ contract PhytoacousticDatasetTest is Test {
 
     function test_publish_emitsEvent() public {
         vm.expectEmit(true, true, false, true);
-        emit DatasetPublished(1, researcher, CONTENT_HASH, CROP, TREATMENT, FREQ, uint64(block.timestamp));
+        emit DatasetPublished(
+            1, researcher, CONTENT_HASH, CROP, GREENHOUSE, TREATMENT, INTERVENTION, UNIT_ID, uint64(block.timestamp)
+        );
         _publish();
+    }
+
+    function test_publish_allowsEmptyUnitIdForControl() public {
+        TrialDataset.TrialInput memory in_ = _defaultInput();
+        in_.contentHash = "sha256:control";
+        in_.greenhouse = "B";
+        in_.treatment = "control";
+        in_.intervention = "monitoring";
+        in_.unitId = "";
+
+        vm.prank(owner);
+        uint256 tokenId = dataset.publish(in_);
+
+        TrialDataset.TrialRecord memory rec = dataset.record(tokenId);
+        assertEq(rec.treatment, "control");
+        assertEq(rec.unitId, "");
     }
 
     function test_publish_incrementsIdsForSuccessiveDatasets() public {
         uint256 first = _publish();
 
+        TrialDataset.TrialInput memory in_ = _defaultInput();
+        in_.contentHash = "sha256:second";
+        in_.crop = "carrot";
+        in_.greenhouse = "B";
+        in_.treatment = "control";
+        in_.unitId = "";
+
         vm.prank(owner);
-        uint256 second = dataset.publish(researcher, ARWEAVE_URI, "sha256:second", "carrot", 0, "control");
+        uint256 second = dataset.publish(in_);
 
         assertEq(first, 1);
         assertEq(second, 2);
@@ -91,21 +135,26 @@ contract PhytoacousticDatasetTest is Test {
     }
 
     function test_publish_revertsForNonOwner() public {
+        TrialDataset.TrialInput memory in_ = _defaultInput();
         vm.prank(researcher);
         vm.expectRevert();
-        dataset.publish(researcher, ARWEAVE_URI, CONTENT_HASH, CROP, FREQ, TREATMENT);
+        dataset.publish(in_);
     }
 
     function test_publish_revertsForZeroResearcher() public {
+        TrialDataset.TrialInput memory in_ = _defaultInput();
+        in_.researcher = address(0);
         vm.prank(owner);
-        vm.expectRevert(PhytoacousticDataset.InvalidResearcher.selector);
-        dataset.publish(address(0), ARWEAVE_URI, CONTENT_HASH, CROP, FREQ, TREATMENT);
+        vm.expectRevert(TrialDataset.InvalidResearcher.selector);
+        dataset.publish(in_);
     }
 
     function test_publish_revertsForEmptyContentHash() public {
+        TrialDataset.TrialInput memory in_ = _defaultInput();
+        in_.contentHash = "";
         vm.prank(owner);
-        vm.expectRevert(PhytoacousticDataset.EmptyContentHash.selector);
-        dataset.publish(researcher, ARWEAVE_URI, "", CROP, FREQ, TREATMENT);
+        vm.expectRevert(TrialDataset.EmptyContentHash.selector);
+        dataset.publish(in_);
     }
 
     // -------------------------------------------------------------------
@@ -122,6 +171,18 @@ contract PhytoacousticDatasetTest is Test {
         assertEq(dataset.balanceOf(researcher, tokenId), 0);
     }
 
+    function test_record_survivesTransfer() public {
+        uint256 tokenId = _publish();
+
+        vm.prank(researcher);
+        dataset.safeTransferFrom(researcher, recipient, tokenId, 1, "");
+
+        // Provenance lives in a mapping, so it is unaffected by token movement.
+        TrialDataset.TrialRecord memory rec = dataset.record(tokenId);
+        assertEq(rec.contentHash, CONTENT_HASH);
+        assertEq(rec.unitId, UNIT_ID);
+    }
+
     function test_setSoulbound_blocksTransfer() public {
         uint256 tokenId = _publish();
 
@@ -129,7 +190,7 @@ contract PhytoacousticDatasetTest is Test {
         dataset.setSoulbound(tokenId, true);
 
         vm.prank(researcher);
-        vm.expectRevert(abi.encodeWithSelector(PhytoacousticDataset.DatasetIsSoulbound.selector, tokenId));
+        vm.expectRevert(abi.encodeWithSelector(TrialDataset.DatasetIsSoulbound.selector, tokenId));
         dataset.safeTransferFrom(researcher, recipient, tokenId, 1, "");
     }
 
@@ -178,7 +239,7 @@ contract PhytoacousticDatasetTest is Test {
 
     function test_setSoulbound_revertsForUnknownDataset() public {
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(PhytoacousticDataset.UnknownDataset.selector, 42));
+        vm.expectRevert(abi.encodeWithSelector(TrialDataset.UnknownDataset.selector, 42));
         dataset.setSoulbound(42, true);
     }
 
@@ -211,13 +272,13 @@ contract PhytoacousticDatasetTest is Test {
     // -------------------------------------------------------------------
 
     function test_record_revertsForUnknownDataset() public {
-        vm.expectRevert(abi.encodeWithSelector(PhytoacousticDataset.UnknownDataset.selector, 99));
+        vm.expectRevert(abi.encodeWithSelector(TrialDataset.UnknownDataset.selector, 99));
         dataset.record(99);
     }
 
     function test_metadata_nameAndSymbol() public view {
-        assertEq(dataset.name(), "Early Storehouse Phytoacoustic Datasets");
-        assertEq(dataset.symbol(), "ESPAD");
+        assertEq(dataset.name(), "Early Storehouse Trial Datasets");
+        assertEq(dataset.symbol(), "ESTD");
     }
 
     function test_supportsInterface() public view {

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev0, edge-ai-robotics]
   pull_request:
 
 permissions:

@@ -8,6 +8,10 @@ solc = "0.8.24"
 evm_version = "cancun"
 optimizer = true
 optimizer_runs = 200
+# `publish` carries six dynamic (string) fields plus a return value, which
+# overflows the legacy codegen stack. The IR pipeline compiles it cleanly
+# without changing the public ABI. (Slower to build, but only in CI/local.)
+via_ir = true
 
 [fmt]
 line_length = 120

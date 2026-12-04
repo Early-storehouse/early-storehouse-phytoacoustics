@@ -7,9 +7,9 @@ import {ERC1155Burnable} from "@openzeppelin/contracts/token/ERC1155/extensions/
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
 /**
- * @title  PhytoacousticDataset
+ * @title  TrialDataset
  * @author Early Storehouse
- * @notice On-chain provenance registry for phytoacoustic trial data.
+ * @notice On-chain provenance registry for edge-AI robotics agri-food trial data.
  *
  * @dev Each published trial dataset is minted as a unique ERC-1155 token
  *      (id >= 1, supply == 1) whose immutable provenance record - an
@@ -17,31 +17,51 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
  *      written on-chain at the moment of publication. This gives a
  *      tamper-evident timestamp for null results as well as positive ones,
  *      which is the credibility primitive the DeSci funding programmes
- *      (ValleyDAO, Gitcoin, Bio.xyz) expect to see.
+ *      (Gitcoin, Ethereum Foundation ESP) expect to see.
+ *
+ *      The experimental design compares a *control* greenhouse against an
+ *      *edge-AI robotics* greenhouse. Each record captures the physical bay,
+ *      the treatment (robotic vs control), the intervention under test
+ *      (pest-control, irrigation, fertigation, monitoring, data-collection)
+ *      and, for robotic work, the unit identifier that performed it.
  *
  *      Tokens are transferable by default, keeping them interoperable with
  *      wallets, marketplaces and DeSci tooling and leaving the door open to
  *      IP-NFT style mechanics later. The owner (intended to be a Gnosis Safe
  *      multisig on Optimism) may additionally flag an individual dataset as
- *      "soulbound" to freeze it as a permanent historical record. The
- *      provenance itself lives in a mapping and is therefore unaffected by
- *      whether a given token can be transferred.
+ *      "soulbound" to freeze it as a permanent historical record.
  */
-contract PhytoacousticDataset is ERC1155URIStorage, ERC1155Burnable, Ownable {
+contract TrialDataset is ERC1155URIStorage, ERC1155Burnable, Ownable {
     /// @notice Immutable provenance record attached to a published dataset.
-    struct DatasetRecord {
+    struct TrialRecord {
         string contentHash; // sha256 / CID of the dataset (e.g. "bafy...", "ar://...")
         string crop; // crop under trial, e.g. "radish"
-        string treatment; // treatment label, e.g. "acoustic" or "control"
-        uint32 frequencyHz; // acoustic frequency applied, in Hz (0 for controls)
+        string greenhouse; // physical bay identifier, e.g. "A" (robotic) or "B" (control)
+        string treatment; // treatment label, e.g. "robotic" or "control"
+        string intervention; // action under test, e.g. "irrigation", "pest-control"
+        string unitId; // edge-AI robot/unit identifier (empty for control)
         uint64 timestamp; // block timestamp at the moment of publication
+    }
+
+    /// @notice Input bundle for {publish}. Grouping the fields keeps the call
+    ///         site readable, the ABI stack-friendly and the schema easy to
+    ///         extend without breaking the function signature.
+    struct TrialInput {
+        address researcher; // recipient of the dataset token
+        string uri; // metadata URI (typically an `ar://` pointer)
+        string contentHash; // sha256 / CID of the dataset
+        string crop; // crop under trial
+        string greenhouse; // physical bay identifier
+        string treatment; // "robotic" or "control"
+        string intervention; // action under test
+        string unitId; // edge-AI robot/unit identifier (empty for control)
     }
 
     /// @notice Number of datasets published so far (also the highest token id).
     uint256 public datasetCount;
 
     /// @dev tokenId => provenance record.
-    mapping(uint256 tokenId => DatasetRecord) private _records;
+    mapping(uint256 tokenId => TrialRecord) private _records;
 
     /// @notice tokenId => whether transfers are frozen (soulbound).
     mapping(uint256 tokenId => bool) public soulbound;
@@ -52,8 +72,10 @@ contract PhytoacousticDataset is ERC1155URIStorage, ERC1155Burnable, Ownable {
         address indexed researcher,
         string contentHash,
         string crop,
+        string greenhouse,
         string treatment,
-        uint32 frequencyHz,
+        string intervention,
+        string unitId,
         uint64 timestamp
     );
 
@@ -76,12 +98,12 @@ contract PhytoacousticDataset is ERC1155URIStorage, ERC1155Burnable, Ownable {
 
     /// @notice Human-readable collection name (read by some marketplaces).
     function name() external pure returns (string memory) {
-        return "Early Storehouse Phytoacoustic Datasets";
+        return "Early Storehouse Trial Datasets";
     }
 
     /// @notice Collection symbol (read by some marketplaces).
     function symbol() external pure returns (string memory) {
-        return "ESPAD";
+        return "ESTD";
     }
 
     /**
@@ -94,25 +116,14 @@ contract PhytoacousticDataset is ERC1155URIStorage, ERC1155Burnable, Ownable {
 
     /**
      * @notice Publish a new trial dataset and mint its certificate of provenance.
-     * @dev    Owner-only. Mints exactly one token of a fresh id to `researcher`.
-     * @param researcher  Recipient of the dataset token (the research wallet).
-     * @param uri_        Metadata URI, typically an `ar://` (Arweave) pointer.
-     * @param contentHash Content hash / CID of the underlying dataset.
-     * @param crop        Crop under trial.
-     * @param frequencyHz Acoustic frequency applied, in Hz (0 for a control group).
-     * @param treatment   Treatment label, e.g. "acoustic" or "control".
-     * @return tokenId    The newly minted dataset id.
+     * @dev    Owner-only. Mints exactly one token of a fresh id to
+     *         `input.researcher`, writes the provenance record and pins the URI.
+     * @param input The dataset parameters and recipient. See {TrialInput}.
+     * @return tokenId The newly minted dataset id.
      */
-    function publish(
-        address researcher,
-        string calldata uri_,
-        string calldata contentHash,
-        string calldata crop,
-        uint32 frequencyHz,
-        string calldata treatment
-    ) external onlyOwner returns (uint256 tokenId) {
-        if (researcher == address(0)) revert InvalidResearcher();
-        if (bytes(contentHash).length == 0) revert EmptyContentHash();
+    function publish(TrialInput calldata input) external onlyOwner returns (uint256 tokenId) {
+        if (input.researcher == address(0)) revert InvalidResearcher();
+        if (bytes(input.contentHash).length == 0) revert EmptyContentHash();
 
         unchecked {
             tokenId = ++datasetCount; // cannot realistically overflow uint256
@@ -122,18 +133,41 @@ contract PhytoacousticDataset is ERC1155URIStorage, ERC1155Burnable, Ownable {
         // forge-lint: disable-next-line(unsafe-typecast)
         uint64 publishedAt = uint64(block.timestamp);
 
-        _records[tokenId] = DatasetRecord({
-            contentHash: contentHash, crop: crop, treatment: treatment, frequencyHz: frequencyHz, timestamp: publishedAt
-        });
+        // Assign field-by-field rather than building the whole struct literal,
+        // which keeps each stack frame small and the intent explicit.
+        TrialRecord storage rec = _records[tokenId];
+        rec.contentHash = input.contentHash;
+        rec.crop = input.crop;
+        rec.greenhouse = input.greenhouse;
+        rec.treatment = input.treatment;
+        rec.intervention = input.intervention;
+        rec.unitId = input.unitId;
+        rec.timestamp = publishedAt;
 
-        _setURI(tokenId, uri_);
+        _setURI(tokenId, input.uri);
 
         // Emit before minting: `_mint` performs an external acceptance call on a
         // contract recipient, so emitting afterwards could let a malicious
         // receiver reorder or fabricate logs that off-chain indexers rely on.
-        emit DatasetPublished(tokenId, researcher, contentHash, crop, treatment, frequencyHz, publishedAt);
+        _emitPublished(tokenId, input, publishedAt);
 
-        _mint(researcher, tokenId, 1, "");
+        _mint(input.researcher, tokenId, 1, "");
+    }
+
+    /// @dev Emits {DatasetPublished} from a shallow stack frame, keeping the
+    ///      six dynamic (string) fields from bloating a single function's stack.
+    function _emitPublished(uint256 tokenId, TrialInput calldata input, uint64 publishedAt) private {
+        emit DatasetPublished(
+            tokenId,
+            input.researcher,
+            input.contentHash,
+            input.crop,
+            input.greenhouse,
+            input.treatment,
+            input.intervention,
+            input.unitId,
+            publishedAt
+        );
     }
 
     /**
@@ -159,7 +193,7 @@ contract PhytoacousticDataset is ERC1155URIStorage, ERC1155Burnable, Ownable {
     }
 
     /// @notice Return the full provenance record for a dataset id.
-    function record(uint256 tokenId) external view returns (DatasetRecord memory) {
+    function record(uint256 tokenId) external view returns (TrialRecord memory) {
         _requireKnown(tokenId);
         return _records[tokenId];
     }
